@@ -164,7 +164,8 @@ export async function renderMfaEnroll(container, idPrefix, onEnrolled, labels = 
 }
 
 async function accountHasPendingMfaChallenge() {
-  const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+  const { data: aal, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel()
+  if (error) return true
   return aal?.nextLevel === 'aal2' && aal.currentLevel !== aal.nextLevel
 }
 
@@ -173,10 +174,12 @@ export async function challengeMfaIfNeeded(onDone) {
     onDone()
     return
   }
-  const { data: factorsData } = await supabase.auth.mfa.listFactors()
-  const factor = (factorsData?.totp || [])[0]
-  if (!factor) {
-    onDone()
+  const { data: factorsData, error } = await supabase.auth.mfa.listFactors()
+  const factor = (factorsData?.totp || []).find((f) => f.status === 'verified')
+  if (error || !factor) {
+    const authMsg = document.querySelector('#auth-modal-message')
+    if (authMsg) authMsg.textContent = '2FA verifikācija neizdevās. Mēģini vēlreiz.'
+    await supabase.auth.signOut({ scope: 'local' })
     return
   }
   const overlay = document.querySelector('#mfa-modal-overlay')
@@ -264,70 +267,11 @@ export function bindAuthModal(onSignedIn) {
   })
 }
 
-export function bindAccountAuthForm(onSignedIn) {
-  if (!supabase) return
-  const authForm = document.querySelector('#auth-form')
-  const authMessage = document.querySelector('#auth-message')
-  if (!authForm) return
-  authForm.addEventListener('submit', async (event) => {
-    event.preventDefault()
-    await withSubmitLock(authForm, async () => {
-      const data = new FormData(authForm)
-      if (isSpamSubmit(data)) return
-      if (!data.get('email') || !data.get('password')) {
-        authMessage.textContent = 'Ievadi e-pastu un paroli.'
-        return
-      }
-      const { error } = await supabase.auth.signInWithPassword({
-        email: data.get('email'),
-        password: data.get('password'),
-      })
-      if (error) {
-        authMessage.textContent = error.message
-        return
-      }
-      authMessage.textContent = 'Veiksmīgi ielogojies.'
-      await challengeMfaIfNeeded(() => {
-        onSignedIn?.()
-      })
-    })
-  })
-  document.querySelector('#signup-button')?.addEventListener('click', async () => {
-    const data = new FormData(authForm)
-    if (isSpamSubmit(data)) return
-    if (!data.get('email') || !data.get('password')) {
-      authMessage.textContent = 'Ievadi e-pastu un paroli, lai izveidotu kontu.'
-      return
-    }
-    if (!data.get('consent')) {
-      authMessage.textContent = 'Lai izveidotu kontu, jāpiekrīt Lietošanas noteikumiem un Privātuma politikai.'
-      return
-    }
-    const { error } = await supabase.auth.signUp({
-      email: data.get('email'),
-      password: data.get('password'),
-      options: { emailRedirectTo: `${SITE_URL}#account` },
-    })
-    authMessage.textContent = error
-      ? error.message
-      : 'Konts izveidots. Pārbaudi savu e-pastu un noklikšķini uz apstiprinājuma saites.'
-  })
-  document.querySelector('#forgot-password')?.addEventListener('click', async () => {
-    const email = new FormData(authForm).get('email')
-    if (!email) {
-      authMessage.textContent = 'Ievadi e-pastu, lai atjaunotu paroli.'
-      return
-    }
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${SITE_URL}#account` })
-    authMessage.textContent = error ? error.message : 'Paroles atjaunošanas saite nosūtīta uz e-pastu.'
-  })
-}
-
 function recoveryFormMarkup() {
   return `<div class="section-kicker">JAUNA PAROLE</div>
     <h2>Uzstādi <em>jaunu paroli.</em></h2>
     <form id="recovery-form" class="site-form">
-      <label>JAUNĀ PAROLE<input name="password" type="password" minlength="6" required></label>
+      <label>JAUNĀ PAROLE<input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
       <div class="form-actions"><button class="button button-dark" type="submit">SAGLABĀT PAROLI ↗</button></div>
       <p class="form-message" id="recovery-message"></p>
     </form>`
@@ -412,7 +356,8 @@ async function bindMyListingForm(listing, userId) {
     btn.addEventListener('click', async () => {
       const message = document.querySelector('#my-listing-message')
       const imageId = btn.dataset.removeImageId
-      const storagePath = btn.dataset.removeImagePath
+      const matched = existingImages.find((img) => String(img.id) === String(imageId))
+      const storagePath = matched?.storage_path
       btn.disabled = true
       const { error } = await supabase.from('listing_images').delete().eq('id', imageId)
       if (error) {
@@ -548,29 +493,37 @@ async function loadMyListings(userId) {
   )
 }
 
-async function renderAccountSecurity(userId) {
+async function renderAccountSecurity(userId, role = 'member') {
   const holder = document.querySelector('#account-security')
   if (!holder) return
+  const isStaff = ['owner', 'manager', 'warehouse', 'fulfillment'].includes(role)
   const { data: factorsData } = await supabase.auth.mfa.listFactors()
-  const factor = (factorsData?.totp || [])[0]
+  const factor = (factorsData?.totp || []).find((f) => f.status === 'verified') || (factorsData?.totp || [])[0]
   if (factor) {
-    holder.innerHTML = `<p class="detail-description">2FA ir ieslēgta šim kontam.</p>
+    holder.innerHTML = isStaff
+      ? `<p class="detail-description">2FA ir obligāta personāla kontiem un šobrīd ir aktīva.</p>`
+      : `<p class="detail-description">2FA ir ieslēgta šim kontam.</p>
       <button class="text-button" id="mfa-disable-button" type="button">IZSLĒGT 2FA</button>
       <p class="form-message" id="account-security-message"></p>`
-    document.querySelector('#mfa-disable-button').addEventListener('click', async () => {
+    document.querySelector('#mfa-disable-button')?.addEventListener('click', async (event) => {
+      const btn = event.currentTarget
+      if (!window.confirm('Tiešām izslēgt divfaktoru autentifikāciju?')) return
       const message = document.querySelector('#account-security-message')
+      btn.disabled = true
       const { error } = await supabase.auth.mfa.unenroll({ factorId: factor.id })
       if (error) {
+        btn.disabled = false
         message.textContent = error.message
         return
       }
-      renderAccountSecurity(userId)
+      await supabase.auth.refreshSession()
+      renderAccountSecurity(userId, role)
     })
   } else {
     holder.innerHTML = `<p class="detail-description">2FA nav ieslēgta šim kontam. Ieteicams pārdevējiem, lai pasargātu kontu no pārņemšanas.</p>
       <button class="button button-dark" id="mfa-enable-button" type="button">IESLĒGT 2FA</button>`
     document.querySelector('#mfa-enable-button').addEventListener('click', async () => {
-      await renderMfaEnroll(holder, 'account-security-enroll', () => renderAccountSecurity(userId))
+      await renderMfaEnroll(holder, 'account-security-enroll', () => renderAccountSecurity(userId, role))
     })
   }
 }
@@ -670,6 +623,10 @@ export async function initAccountPage(callbacks = {}) {
     return
   }
   if (pendingAuthEvent === 'recovery') {
+    if (await accountHasPendingMfaChallenge()) {
+      await challengeMfaIfNeeded(() => initAccountPage(callbacks))
+      return
+    }
     holder.innerHTML = recoveryFormMarkup()
     const recoveryForm = document.querySelector('#recovery-form')
     recoveryForm.addEventListener('submit', async (event) => {
@@ -701,7 +658,7 @@ export async function initAccountPage(callbacks = {}) {
   }
   const { data: profile } = await supabase
     .from('profiles')
-    .select('display_name, phone, city, username')
+    .select('display_name, phone, city, username, role')
     .eq('id', user.id)
     .single()
   const confirmedBanner =
@@ -783,19 +740,22 @@ export async function initAccountPage(callbacks = {}) {
       if (isTranslated()) translatePage()
     })
   })
-  document.querySelector('#delete-account-button').addEventListener('click', async () => {
+  document.querySelector('#delete-account-button').addEventListener('click', async (event) => {
+    const btn = event.currentTarget
     const message = document.querySelector('#delete-account-message')
     if (!window.confirm('Tiešām dzēst kontu? Šo darbību nevar atsaukt.')) return
+    btn.disabled = true
     const { error } = await supabase.rpc('delete_own_account')
     if (error) {
+      btn.disabled = false
       message.textContent = error.message
       return
     }
-    await supabase.auth.signOut()
+    await supabase.auth.signOut({ scope: 'local' })
     window.location.hash = 'home'
     onSignOut?.()
   })
-  await renderAccountSecurity(user.id)
+  await renderAccountSecurity(user.id, profile?.role || 'member')
   await loadMyListings(user.id)
   await loadMyOrders(user.id)
   await loadMyFavorites(user.id)

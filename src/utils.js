@@ -12,24 +12,43 @@ export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, (char) => HTML_ESCAPE_MAP[char])
 }
 
-// Rejects javascript:, vbscript:, and arbitrary data: payloads when
-// interpolating URLs into href/src attributes.
+// Rejects javascript:, vbscript:, protocol-relative //, and arbitrary data:
+// payloads when interpolating URLs into href/src attributes.
 export function safeUrl(url, fallback = '') {
   const raw = String(url ?? '').trim()
   if (!raw) return fallback
-  if (raw.startsWith('/') || raw.startsWith('./') || raw.startsWith('../') || raw.startsWith('#')) {
+  if (
+    (raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/\\')) ||
+    raw.startsWith('./') ||
+    raw.startsWith('../') ||
+    raw.startsWith('#')
+  ) {
     return raw
   }
-  if (/^data:image\/(png|jpeg|jpg|gif|webp|avif|svg\+xml);/i.test(raw)) {
+  if (/^data:image\/(png|jpeg|jpg|gif|webp|avif);/i.test(raw)) {
     return raw
   }
   try {
     const parsed = new URL(raw)
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return raw
+    if (parsed.protocol === 'https:') return raw
+    if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+      return raw
+    }
   } catch {
     // invalid URL
   }
   return fallback
+}
+
+export function isValidEmail(email) {
+  const raw = String(email ?? '').trim()
+  return Boolean(raw) && raw.length <= 254 && !/[\s?&;,<>]/.test(raw) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)
+}
+
+export function sanitizeCsvCell(value) {
+  const str = String(value ?? '')
+  const safe = /^[=+\-@\t\r]/.test(str.trimStart()) ? `'${str}` : str
+  return `"${safe.replaceAll('"', '""')}"`
 }
 
 // Renders raw SVG markup (such as Supabase MFA TOTP QR codes) inside an <img>
@@ -176,6 +195,7 @@ export function notifyEmail(type, payload) {
 }
 
 const ALLOWED_IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'])
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'])
 export const MAX_UPLOAD_FILES = 10
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024 // 5 MB
 
@@ -201,9 +221,10 @@ export function validateImageFiles(
   }
   for (const file of nonEmpty) {
     const ext = String(file.name || '').split('.').pop()?.toLowerCase() || ''
-    const mimeOk = typeof file.type === 'string' && file.type.startsWith('image/')
+    const type = typeof file.type === 'string' ? file.type.toLowerCase() : ''
+    const mimeOk = type ? ALLOWED_IMAGE_MIMES.has(type) : true
     const extOk = ALLOWED_IMAGE_EXTS.has(ext)
-    if (!mimeOk && !extOk) {
+    if (!mimeOk || !extOk) {
       return {
         valid: [],
         error: `Nederīgs faila formāts (${file.name || 'fails'}). Atļautas tikai bildes (JPG, PNG, WebP).`,

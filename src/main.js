@@ -43,7 +43,7 @@ import {
   openAuthModal,
   setPendingAuthEvent,
 } from './auth.js'
-import { adminPage, bindAdminPage, closeAdminDrawer } from './admin.js'
+import { adminPage, bindAdminPage, closeAdminDrawer, resetAdminState } from './admin.js'
 import { STATIC_PAGES, catalogPageMarkup, homeMarkup, notFoundMarkup } from './pages.js'
 import { bindHeroFx, initGlobalFx } from './fx.js'
 import { closeOpenSelect, enhanceSelects } from './selects.js'
@@ -73,17 +73,20 @@ if (supabase) {
     syncAuthNav(Boolean(session?.user))
     if (event === 'PASSWORD_RECOVERY') {
       setPendingAuthEvent('recovery')
-      if (window.location.hash !== '#account') window.location.hash = 'account'
-      else renderPage()
+      if (window.location.hash !== '#account') history.replaceState(null, '', '#account')
+      renderPage()
     } else if (event === 'SIGNED_IN' && window.location.hash.includes('access_token')) {
       setPendingAuthEvent('confirmed')
-      if (window.location.hash !== '#account') window.location.hash = 'account'
-      else renderPage()
+      history.replaceState(null, '', '#account')
+      renderPage()
     }
     if (event === 'SIGNED_IN' && session?.user) switchCartOwner(session.user.id)
     else if (event === 'SIGNED_OUT') {
+      setPendingAuthEvent(null)
+      resetAdminState()
       switchCartOwner(null)
-      if ((window.location.hash.slice(1) || 'home') === 'account') {
+      const currentRoute = window.location.hash.slice(1) || 'home'
+      if (currentRoute === 'account' || currentRoute === 'admin') {
         window.location.hash = 'home'
       }
     }
@@ -189,7 +192,7 @@ document.querySelector('#app').innerHTML = `
       <form class="site-form auth-popup-form" id="auth-modal-form" data-mode="login">
         ${honeypotFieldMarkup()}
         <label>E-PASTS<input type="email" name="email" required autocomplete="email" placeholder="tavs@epasts.lv"></label>
-        <label>PAROLE<input type="password" name="password" required minlength="6" autocomplete="current-password" placeholder="Vismaz 6 simboli"></label>
+        <label>PAROLE<input type="password" name="password" required minlength="8" autocomplete="current-password" placeholder="Vismaz 8 simboli"></label>
         <button class="text-button auth-forgot-link" id="auth-modal-forgot" type="button">Aizmirsi paroli?</button>
         <label class="consent-label" id="auth-modal-consent-row" hidden>
           <input type="checkbox" name="consent">
@@ -495,8 +498,12 @@ function resolvePageHtml(route) {
   if (route.startsWith('listing-')) return listingDetailPage
   if (route.startsWith('product-')) return productDetailPage
   if (route.startsWith('seller-')) return sellerProfilePage
-  if (route.startsWith('category-')) return categoryPage(route.replace('category-', '').replaceAll('-', ' '))
-  return STATIC_PAGES[route] || notFoundMarkup(route)
+  if (route.startsWith('category-')) {
+    const catSlug = route.replace('category-', '').replaceAll('-', ' ')
+    if (!CATEGORIES.some((c) => c[3] === catSlug)) return notFoundMarkup(route)
+    return categoryPage(catSlug)
+  }
+  return Object.hasOwn(STATIC_PAGES, route) ? STATIC_PAGES[route] : notFoundMarkup(route)
 }
 
 function renderPage({ scrollToTop = false } = {}) {
@@ -519,13 +526,13 @@ function renderPage({ scrollToTop = false } = {}) {
   const matchedCategory = route.startsWith('category-')
     ? CATEGORIES.find((c) => c[3] === route.replace('category-', '').replaceAll('-', ' '))
     : null
-  document.title =
-    titleMap[route] ||
-    (route.startsWith('category-')
-      ? `${matchedCategory?.[1] || route.replace('category-', '').replaceAll('-', ' ')} — TrackApart`
+  document.title = Object.hasOwn(titleMap, route)
+    ? titleMap[route]
+    : matchedCategory
+      ? `${matchedCategory[1]} — TrackApart`
       : route.startsWith('listing-') || route.startsWith('product-') || route.startsWith('seller-')
         ? titleMap.home
-        : titleMap.notFound)
+        : titleMap.notFound
 
   bindProductButtons()
   bindSellForm(route, openAuthModal)

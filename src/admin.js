@@ -3,8 +3,10 @@ import { CATEGORIES, CONDITION_NAMES, getProducts, loadProducts } from './data.j
 import {
   escapeHtml,
   formatPrice,
+  isValidEmail,
   notifyEmail,
   safeUrl,
+  sanitizeCsvCell,
   sanitizeUploadFilename,
   slugify,
   validateImageFiles,
@@ -46,8 +48,8 @@ export const adminPage = `<section class="admin-shell">
     <h1>Admin<br><em>panel.</em></h1>
     <p>Sign in with a staff account to manage TrackApart.</p>
     <form class="site-form" id="admin-auth-form">
-      <label>EMAIL<input name="email" type="email" required placeholder="owner@trackapart.lv"></label>
-      <label>PASSWORD<input name="password" type="password" required></label>
+      <label>EMAIL<input name="email" type="email" autocomplete="email" required placeholder="owner@trackapart.lv"></label>
+      <label>PASSWORD<input name="password" type="password" autocomplete="current-password" required></label>
       <button class="button button-dark" type="submit">SIGN IN ↗</button>
       <p class="form-message" id="admin-auth-message"></p>
     </form>
@@ -55,27 +57,50 @@ export const adminPage = `<section class="admin-shell">
   <div id="admin-dashboard" hidden></div>
 </section>`
 
+export function resetAdminState() {
+  currentAdminProfile = null
+  activeTab = 'dashboard'
+  tabState.productQuery = ''
+  tabState.productCategory = ''
+  tabState.productStock = 'all'
+  tabState.productSort = 'newest'
+  tabState.orderQuery = ''
+  tabState.orderStatus = 'all'
+  tabState.listingQuery = ''
+  tabState.listingStatus = 'active'
+  closeAdminDrawer()
+  const dash = document.querySelector('#admin-dashboard')
+  if (dash) {
+    dash.innerHTML = ''
+    dash.hidden = true
+  }
+}
+
 export function bindAdminPage() {
-  if (!supabase) return
   const form = document.querySelector('#admin-auth-form')
   form?.addEventListener('submit', async (event) => {
     event.preventDefault()
+    const message = document.querySelector('#admin-auth-message')
+    if (!supabase) {
+      if (message) message.textContent = 'Admin sign-in is currently unavailable.'
+      return
+    }
     await withSubmitLock(form, async () => {
       const data = new FormData(form)
-      const message = document.querySelector('#admin-auth-message')
       const { error } = await supabase.auth.signInWithPassword({
         email: data.get('email'),
         password: data.get('password'),
       })
       if (error) {
-        message.textContent = error.message
+        if (message) message.textContent = error.message
         return
       }
       await loadAdminDashboard()
     })
   })
-  supabase.auth.getSession().then(({ data }) => {
-    if (data.session) loadAdminDashboard()
+  if (!supabase) return
+  supabase.auth.getUser().then(({ data }) => {
+    if (data?.user) loadAdminDashboard()
   })
 }
 
@@ -274,7 +299,7 @@ async function loadAdminDashboard() {
     openProductDrawer(null)
   })
   document.querySelector('#admin-logout')?.addEventListener('click', async () => {
-    currentAdminProfile = null
+    resetAdminState()
     await supabase.auth.signOut()
     window.location.hash = 'home'
   })
@@ -398,7 +423,9 @@ function openProductDrawer(existingProduct, { isDuplicate = false } = {}) {
     await withSubmitLock(form, async () => {
       const message = document.querySelector('#admin-product-form-message')
       const data = new FormData(form)
-      const id = data.get('id') || `${slugify(data.get('name'))}-${Math.random().toString(36).slice(2, 7)}`
+      const existingId = String(data.get('id') || '').trim()
+      const suffix = typeof crypto?.randomUUID === 'function' ? crypto.randomUUID().slice(0, 8) : Date.now().toString(36)
+      const id = existingId || `${slugify(data.get('name'))}-${suffix}`
       const urlImages = String(data.get('images') || '')
         .split('\n')
         .map((line) => safeUrl(line.trim()))
@@ -480,18 +507,17 @@ async function updateProductStock(productId, nextStock) {
 
 function exportProductsCsv(products) {
   const headers = ['id', 'name', 'brand', 'model', 'category', 'oem', 'code', 'condition', 'price', 'stock', 'location']
-  const esc = (val) => `"${String(val ?? '').replaceAll('"', '""')}"`
   const csv = [
     headers.join(','),
-    ...products.map((p) => headers.map((h) => esc(p[h])).join(',')),
+    ...products.map((p) => headers.map((h) => sanitizeCsvCell(p[h])).join(',')),
   ].join('\n')
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
   a.download = `trackapart-catalog-${new Date().toISOString().slice(0, 10)}.csv`
   a.click()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
   showToast(`Exported ${products.length} products to CSV`)
 }
 
@@ -932,7 +958,7 @@ async function renderAdminTab(tab) {
                 <span>${escapeHtml((itemsByOrder[order.id] || []).join(', ') || '-')}</span>
                 <div class="order-buyer-cell">
                   <strong>${escapeHtml(order.buyer_name)}</strong>
-                  ${order.buyer_email ? `<a href="mailto:${escapeHtml(order.buyer_email)}">${escapeHtml(order.buyer_email)}</a>` : ''}
+                  ${isValidEmail(order.buyer_email) ? `<a href="mailto:${escapeHtml(String(order.buyer_email).trim())}">${escapeHtml(order.buyer_email)}</a>` : order.buyer_email ? `<span>${escapeHtml(order.buyer_email)}</span>` : ''}
                   ${order.buyer_phone ? `<span>${escapeHtml(order.buyer_phone)}</span>` : ''}
                   ${order.buyer_address ? `<span>${escapeHtml(order.buyer_address)}</span>` : ''}
                   ${order.notes ? `<em>Note: ${escapeHtml(order.notes)}</em>` : ''}

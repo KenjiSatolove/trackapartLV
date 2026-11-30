@@ -1,6 +1,6 @@
 import { supabase } from './lib/supabase.js'
-import { getProducts, whenProductsReady } from './data.js'
-import { escapeHtml, formatPrice, honeypotFieldMarkup, isSpamSubmit, notifyEmail } from './utils.js'
+import { getProducts, loadProducts, whenProductsReady } from './data.js'
+import { escapeHtml, formatPrice, honeypotFieldMarkup, isSpamSubmit, notifyEmail, withSubmitLock } from './utils.js'
 import { primeAndTranslate, translatePage, isTranslated, translateValue } from './i18n.js'
 import { pulseCartBadge, showToast } from './fx.js'
 
@@ -305,56 +305,84 @@ export function bindCartControls({ onOpen } = {}) {
     })
     document.querySelector('#checkout-form')?.addEventListener('submit', async (event) => {
       event.preventDefault()
-      const message = document.querySelector('#checkout-message')
-      if (!supabase) {
-        message.textContent = 'Pasūtījumu sistēma nav pieejama.'
-        return
-      }
-      const data = new FormData(event.target)
-      if (isSpamSubmit(data)) return
-      const grouped = groupCartItems(cartItems)
-      const total = cartItems.reduce((sum, product) => sum + Number(product.price), 0)
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      const { data: order, error } = await supabase
-        .from('orders')
-        .insert({
-          user_id: user?.id || null,
-          buyer_name: data.get('name'),
-          buyer_email: data.get('email'),
-          buyer_phone: data.get('phone'),
-          buyer_address: data.get('address'),
-          notes: data.get('notes'),
-          total,
+      const form = event.target
+      await withSubmitLock(form, async () => {
+        const message = document.querySelector('#checkout-message')
+        if (!supabase) {
+          message.textContent = 'Pasūtījumu sistēma nav pieejama.'
+          return
+        }
+        const data = new FormData(form)
+        if (isSpamSubmit(data)) return
+        const grouped = groupCartItems(cartItems)
+        const rpcItems = grouped.map(({ product, quantity }) => ({ product_id: product.id, quantity }))
+        let orderId = null
+        let finalTotal = cartItems.reduce((sum, product) => sum + Number(product.price), 0)
+
+        const rpcRes = await supabase.rpc('place_order', {
+          p_buyer_name: String(data.get('name') || '').trim(),
+          p_buyer_email: String(data.get('email') || '').trim(),
+          p_buyer_phone: String(data.get('phone') || '').trim(),
+          p_buyer_address: String(data.get('address') || '').trim(),
+          p_notes: String(data.get('notes') || '').trim(),
+          p_items: rpcItems,
         })
-        .select()
-        .single()
-      if (error) {
-        message.textContent = error.message
-        return
-      }
-      await supabase.from('order_items').insert(
-        grouped.map(({ product, quantity }) => ({
-          order_id: order.id,
-          product_id: product.id,
-          product_name: product.name,
-          price: product.price,
-          quantity,
-        })),
-      )
-      notifyEmail('order_placed', { orderId: order.id, email: data.get('email'), total })
-      checkoutView.innerHTML = `<div class="section-kicker">PALDIES!</div>
-        <h2>Pasūtījums <em>saņemts.</em></h2>
-        <p class="form-message">Pasūtījums #${escapeHtml(order.id)} saņemts. Mēs sazināsimies pa e-pastu ${escapeHtml(data.get('email'))}, lai vienotos par apmaksu un piegādi.</p>
-        <button class="text-button" type="button" id="checkout-close">AIZVĒRT</button>`
-      if (isTranslated()) translatePage()
-      document.querySelector('#checkout-close')?.addEventListener('click', () => {
-        checkoutView.hidden = true
-        cartView.hidden = false
-        closeCartPanel()
+
+        if (!rpcRes.error && rpcRes.data) {
+          const row = Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data
+          orderId = row?.order_id
+          if (row?.total != null) finalTotal = Number(row.total)
+          await loadProducts()
+        } else if (rpcRes.error?.code === 'PGRST202') {
+          // Fallback only while place_order migration is not yet applied
+          const {
+            data: { user },
+          } = await supabase.auth.getUser()
+          const { data: order, error } = await supabase
+            .from('orders')
+            .insert({
+              user_id: user?.id || null,
+              buyer_name: data.get('name'),
+              buyer_email: data.get('email'),
+              buyer_phone: data.get('phone'),
+              buyer_address: data.get('address'),
+              notes: data.get('notes'),
+              total: finalTotal,
+            })
+            .select()
+            .single()
+          if (error) {
+            message.textContent = error.message
+            return
+          }
+          orderId = order.id
+          await supabase.from('order_items').insert(
+            grouped.map(({ product, quantity }) => ({
+              order_id: order.id,
+              product_id: product.id,
+              product_name: product.name,
+              price: product.price,
+              quantity,
+            })),
+          )
+        } else {
+          message.textContent = rpcRes.error?.message || 'Neizdevās izveidot pasūtījumu.'
+          return
+        }
+
+        notifyEmail('order_placed', { orderId, email: data.get('email'), total: finalTotal })
+        checkoutView.innerHTML = `<div class="section-kicker">PALDIES!</div>
+          <h2>Pasūtījums <em>saņemts.</em></h2>
+          <p class="form-message">Pasūtījums #${escapeHtml(orderId)} saņemts. Mēs sazināsimies pa e-pastu ${escapeHtml(data.get('email'))}, lai vienotos par apmaksu un piegādi.</p>
+          <button class="text-button" type="button" id="checkout-close">AIZVĒRT</button>`
+        if (isTranslated()) translatePage()
+        document.querySelector('#checkout-close')?.addEventListener('click', () => {
+          checkoutView.hidden = true
+          cartView.hidden = false
+          closeCartPanel()
+        })
+        clearCart()
       })
-      clearCart()
     })
   })
 }

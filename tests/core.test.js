@@ -7,10 +7,12 @@ import {
   escapeIlikePattern,
   formatPrice,
   formatTelHref,
+  isValidEmail,
   matchesProductionYear,
   parseOptionalPrice,
   qrCodeToImgSrc,
   safeUrl,
+  sanitizeCsvCell,
   sanitizeUploadFilename,
   slugify,
   trapFocus,
@@ -28,10 +30,14 @@ test('escapeHtml neutralizes HTML special characters', () => {
   assert.equal(escapeHtml(42), '42')
 })
 
-test('safeUrl allows safe http/https/relative/data:image URLs and rejects javascript/html payloads', () => {
+test('safeUrl allows safe https/relative/raster data:image URLs and rejects unsafe payloads', () => {
   assert.equal(safeUrl('https://images.unsplash.com/photo-1.jpg'), 'https://images.unsplash.com/photo-1.jpg')
   assert.equal(safeUrl('/favicon.svg'), '/favicon.svg')
   assert.equal(safeUrl('data:image/png;base64,abc'), 'data:image/png;base64,abc')
+  assert.equal(safeUrl('//evil.example/a.png'), '')
+  assert.equal(safeUrl('/\\evil.example/a.png'), '')
+  assert.equal(safeUrl('http://insecure.example/a.png'), '')
+  assert.equal(safeUrl('data:image/svg+xml,<svg/>'), '')
   assert.equal(safeUrl('javascript:alert(1)'), '')
   assert.equal(safeUrl('JAVASCRIPT:alert(1)'), '')
   assert.equal(safeUrl('data:text/html,<script>alert(1)</script>'), '')
@@ -82,6 +88,12 @@ test('validateImageFiles enforces file type, size, and max count', () => {
 
   const badType = { name: 'script.js', type: 'application/javascript', size: 100 }
   assert.ok(validateImageFiles([badType]).error)
+
+  const svgFile = { name: 'evil.svg', type: 'image/svg+xml', size: 100 }
+  assert.ok(validateImageFiles([svgFile]).error)
+
+  const spoofedExt = { name: 'payload.jpg', type: 'text/html', size: 100 }
+  assert.ok(validateImageFiles([spoofedExt]).error)
 
   const tooBig = { name: 'huge.png', type: 'image/png', size: 6 * 1024 * 1024 }
   assert.ok(validateImageFiles([tooBig]).error)
@@ -269,10 +281,15 @@ test('trapFocus cycles Tab and Shift+Tab cleanly inside dialogs', () => {
   assert.equal(focused, last)
 })
 
-test('index.html CSP disallows inline scripts and allows Supabase + fonts', () => {
+test('index.html CSP and referrer policy disallow inline scripts and enforce security headers', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
   assert.ok(html.includes("script-src 'self'"))
   assert.ok(!html.includes("script-src 'self' 'unsafe-inline'"))
+  assert.ok(!html.includes("'unsafe-eval'"))
+  assert.ok(html.includes("object-src 'none'"))
+  assert.ok(html.includes("base-uri 'self'"))
+  assert.ok(html.includes("form-action 'self'"))
+  assert.ok(html.includes('name="referrer" content="strict-origin-when-cross-origin"'))
   assert.ok(html.includes('https://*.supabase.co'))
 })
 
@@ -329,4 +346,14 @@ test('i18n EN and RU dictionaries have 100% key parity and route titles', async 
   assert.equal(translateValue('Katalogs', 'en'), 'Catalog')
   assert.equal(translateValue('Katalogs', 'ru'), 'Каталог')
   assert.equal(translateValue('Pievienots grozam', 'ru'), 'Добавлено в корзину')
+})
+
+test('sanitizeCsvCell neutralizes spreadsheet formula prefixes and isValidEmail rejects mailto injection', () => {
+  assert.equal(sanitizeCsvCell('=CMD()'), '"\'=CMD()"')
+  assert.equal(sanitizeCsvCell('  +1+1'), '"\'  +1+1"')
+  assert.equal(sanitizeCsvCell('@SUM(A1)'), '"\'@SUM(A1)"')
+  assert.equal(sanitizeCsvCell('BMW "M3"'), '"BMW ""M3"""')
+  assert.equal(isValidEmail('buyer@example.com'), true)
+  assert.equal(isValidEmail('buyer@example.com?cc=evil@x.com'), false)
+  assert.equal(isValidEmail('not an email'), false)
 })

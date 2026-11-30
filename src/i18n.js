@@ -323,14 +323,14 @@ export function syncDocumentLanguage(route) {
   document.documentElement.lang = currentLang
   if (route) {
     const map = getRouteTitles(currentLang)
-    if (map[route]) document.title = map[route]
+    if (Object.hasOwn(map, route)) document.title = map[route]
   }
 }
 
 async function translateText(text) {
   const key = (text || '').trim()
   if (!key || /^[\d\s.,€%-]+$/.test(key)) return key
-  if (translations[key]) return translations[key]
+  if (Object.hasOwn(translations, key)) return translations[key]
   if (translationRequests.has(key)) return translationRequests.get(key)
   const request = (async () => {
     if (!supabase) return key
@@ -421,9 +421,9 @@ export function translatePage() {
     if (!original || textNode.parentElement?.tagName === 'SCRIPT') return
     if (textNode.parentElement?.closest('.tp-select-trigger, .tp-select-popover, .lang-switcher')) return
     if (!originalText.has(textNode)) originalText.set(textNode, original)
-    const translated = dict ? dict[original] || original : originalText.get(textNode)
+    const translated = dict && Object.hasOwn(dict, original) ? dict[original] : originalText.get(textNode)
     if (textNode.nodeValue.trim() !== translated) {
-      textNode.nodeValue = textNode.nodeValue.replace(textNode.nodeValue.trim(), translated)
+      textNode.nodeValue = textNode.nodeValue.replace(textNode.nodeValue.trim(), () => translated)
     }
   })
 
