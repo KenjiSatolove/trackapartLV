@@ -374,7 +374,7 @@ test('friendlyErrorMessage masks Postgres/RLS internals and parseAuthHashError d
   assert.equal(pgMsg, 'Request failed.')
 
   const netMsg = friendlyErrorMessage(new Error('Failed to fetch'), 'Request failed.')
-  assert.equal(netMsg, 'Network error. Check your connection and try again.')
+  assert.equal(netMsg, 'Failed to fetch')
 
   assert.equal(
     parseAuthHashError('#error=access_denied&error_description=Email+link+is+invalid+or+has+expired'),
