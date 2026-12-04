@@ -814,11 +814,17 @@ async function renderAdminTab(tab) {
         button.addEventListener('click', async () => {
           const prod = currentProducts.find((p) => p.id === button.dataset.deleteId)
           if (!window.confirm(`Delete "${prod?.name || 'this product'}"?`)) return
+          button.disabled = true
           const { error } = await supabase.from('products').delete().eq('id', button.dataset.deleteId)
           if (error) {
+            button.disabled = false
             showToast(error.message, { isWarning: true })
             return
           }
+          // Best-effort cleanup of uploaded product-images under this product's folder
+          const { data: storedFiles } = await supabase.storage.from('product-images').list(button.dataset.deleteId)
+          const paths = (storedFiles || []).map((f) => `${button.dataset.deleteId}/${f.name}`).filter(Boolean)
+          if (paths.length) await supabase.storage.from('product-images').remove(paths)
           await loadProducts()
           showToast('Product deleted')
           renderAdminTab('products')
@@ -827,9 +833,12 @@ async function renderAdminTab(tab) {
       tableEl.querySelectorAll('[data-step-id]').forEach((btn) =>
         btn.addEventListener('click', async () => {
           const prod = getProducts().find((p) => p.id === btn.dataset.stepId)
-          if (!prod) return
+          if (!prod || btn.disabled) return
+          btn.disabled = true
           const next = Math.max(0, Number(prod.stock || 0) + Number(btn.dataset.delta))
-          if (await updateProductStock(prod.id, next)) renderAdminTab('products')
+          const ok = await updateProductStock(prod.id, next)
+          if (ok) renderAdminTab('products')
+          else btn.disabled = false
         }),
       )
       tableEl.querySelectorAll('[data-stock-id]').forEach((input) =>

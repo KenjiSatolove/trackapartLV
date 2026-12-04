@@ -51,6 +51,27 @@ export function sanitizeCsvCell(value) {
   return `"${safe.replaceAll('"', '""')}"`
 }
 
+export function friendlyErrorMessage(error, fallback = 'Radās kļūda. Lūdzu, mēģini vēlreiz.') {
+  const msg = String(error?.message || error || '').trim()
+  if (!msg) return fallback
+  if (/row-level security|violates|permission denied|pg_|postgres|relation |column |syntax error|duplicate key/i.test(msg)) {
+    return fallback
+  }
+  return msg.slice(0, 180)
+}
+
+export function parseAuthHashError(hash) {
+  const raw = String(hash ?? '').replace(/^#/, '')
+  if (!raw || (!raw.includes('error=') && !raw.includes('error_description='))) return ''
+  try {
+    const params = new URLSearchParams(raw)
+    const desc = (params.get('error_description') || params.get('error') || '').replace(/\+/g, ' ').trim()
+    return desc.slice(0, 180)
+  } catch {
+    return ''
+  }
+}
+
 // Renders raw SVG markup (such as Supabase MFA TOTP QR codes) inside an <img>
 // data URI instead of dumping raw SVG XML directly into innerHTML, so browsers
 // will never execute any scripts inside the SVG document.

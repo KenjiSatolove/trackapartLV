@@ -45,11 +45,13 @@ import {
 } from './auth.js'
 import { adminPage, bindAdminPage, closeAdminDrawer, resetAdminState } from './admin.js'
 import { STATIC_PAGES, catalogPageMarkup, homeMarkup, notFoundMarkup } from './pages.js'
-import { bindHeroFx, initGlobalFx } from './fx.js'
+import { bindHeroFx, initGlobalFx, showToast } from './fx.js'
 import { closeOpenSelect, enhanceSelects } from './selects.js'
+import { parseAuthHashError } from './utils.js'
 
-if (window.location.hash.includes('error=') || window.location.hash.includes('error_description=')) {
-  window.location.hash = 'account'
+const initialAuthError = parseAuthHashError(window.location.hash)
+if (initialAuthError) {
+  history.replaceState(null, '', '#home')
 }
 
 let isSignedIn = false
@@ -625,6 +627,9 @@ window.addEventListener('hashchange', () => {
   playPageWipe(() => renderPage({ scrollToTop: true }))
 })
 renderPage()
+if (initialAuthError) {
+  setTimeout(() => showToast(initialAuthError, { isWarning: true }), 80)
+}
 
 function isProductDependentRoute(route) {
   return (

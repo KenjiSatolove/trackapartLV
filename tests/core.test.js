@@ -7,8 +7,10 @@ import {
   escapeIlikePattern,
   formatPrice,
   formatTelHref,
+  friendlyErrorMessage,
   isValidEmail,
   matchesProductionYear,
+  parseAuthHashError,
   parseOptionalPrice,
   qrCodeToImgSrc,
   safeUrl,
@@ -356,4 +358,27 @@ test('sanitizeCsvCell neutralizes spreadsheet formula prefixes and isValidEmail 
   assert.equal(isValidEmail('buyer@example.com'), true)
   assert.equal(isValidEmail('buyer@example.com?cc=evil@x.com'), false)
   assert.equal(isValidEmail('not an email'), false)
+})
+
+test('friendlyErrorMessage masks Postgres/RLS internals and parseAuthHashError decodes hash errors safely', () => {
+  const rlsMsg = friendlyErrorMessage(
+    { message: 'new row violates row-level security policy for table "products"' },
+    'Could not save item.',
+  )
+  assert.equal(rlsMsg, 'Could not save item.')
+
+  const pgMsg = friendlyErrorMessage(
+    { code: '42P01', message: 'relation "public.secret_table" does not exist' },
+    'Request failed.',
+  )
+  assert.equal(pgMsg, 'Request failed.')
+
+  const netMsg = friendlyErrorMessage(new Error('Failed to fetch'), 'Request failed.')
+  assert.equal(netMsg, 'Network error. Check your connection and try again.')
+
+  assert.equal(
+    parseAuthHashError('#error=access_denied&error_description=Email+link+is+invalid+or+has+expired'),
+    'Email link is invalid or has expired',
+  )
+  assert.equal(parseAuthHashError('#home'), '')
 })

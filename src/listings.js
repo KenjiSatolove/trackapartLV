@@ -300,19 +300,25 @@ async function bindFavoriteToggle(listing, openAuthModal) {
   }
   paint()
   button.onclick = async () => {
-    const {
-      data: { user: current },
-    } = await supabase.auth.getUser()
-    if (!current) {
-      openAuthModal('login')
-      return
+    if (button.disabled) return
+    button.disabled = true
+    try {
+      const {
+        data: { user: current },
+      } = await supabase.auth.getUser()
+      if (!current) {
+        openAuthModal('login')
+        return
+      }
+      const { error } = isFavorite
+        ? await supabase.from('favorites').delete().eq('user_id', current.id).eq('listing_id', listing.id)
+        : await supabase.from('favorites').insert({ user_id: current.id, listing_id: listing.id })
+      if (error) return
+      isFavorite = !isFavorite
+      paint()
+    } finally {
+      button.disabled = false
     }
-    const { error } = isFavorite
-      ? await supabase.from('favorites').delete().eq('user_id', current.id).eq('listing_id', listing.id)
-      : await supabase.from('favorites').insert({ user_id: current.id, listing_id: listing.id })
-    if (error) return
-    isFavorite = !isFavorite
-    paint()
   }
 }
 
@@ -997,13 +1003,16 @@ export async function loadSellerProfile(id, openAuthModal) {
 }
 
 export function bindSellForm(route, openAuthModal) {
-  if (!supabase) return
   const listingForm = document.querySelector('#listing-form')
   if (listingForm) {
     listingForm.addEventListener('submit', async (event) => {
       event.preventDefault()
+      const message = document.querySelector('#listing-message')
+      if (!supabase) {
+        if (message) message.textContent = 'Sludinājumu sistēma pašlaik nav pieejama.'
+        return
+      }
       await withSubmitLock(listingForm, async () => {
-        const message = document.querySelector('#listing-message')
         const formData = new FormData(listingForm)
         if (isSpamSubmit(formData)) return
         const {
@@ -1067,7 +1076,7 @@ export function bindSellForm(route, openAuthModal) {
       })
     })
   }
-  if (route === 'sell') {
+  if (route === 'sell' && supabase) {
     supabase.auth.getUser().then(({ data: { user } }) => {
       const msg = document.querySelector('#listing-message')
       if (!user && msg) msg.textContent = 'Ielogojies, lai publicētu sludinājumu.'
