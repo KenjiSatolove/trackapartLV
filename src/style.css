@@ -2525,6 +2525,19 @@ h2 {
   margin-top: 12px;
 }
 
+button.seller-contact {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+button.seller-contact:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
 .report-block {
   margin-top: 6px;
 }

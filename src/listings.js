@@ -56,7 +56,8 @@ export const listingDetailPage = `<section class="detail-page">
       <hr>
       <small>PĀRDEVĒJS</small>
       <h3 id="detail-seller"></h3>
-      <a id="detail-phone" class="seller-contact" href="mailto:hello@trackapart.lv">SAZINĀTIES ↗</a>
+      <button id="detail-phone-reveal" class="text-button seller-contact" type="button" hidden>RĀDĪT TĀLRUNI ↗</button>
+      <a id="detail-phone" class="seller-contact" href="mailto:hello@trackapart.lv" hidden>SAZINĀTIES ↗</a>
       <a class="seller-contact" href="mailto:hello@trackapart.lv">RAKSTĪT E-PASTU ↗</a>
       <div class="report-block" id="detail-report-block" hidden>
         <hr>
@@ -381,26 +382,11 @@ export async function loadListingDetail(id, openAuthModal) {
       .single()
     if (data) {
       listing = { ...data, seller: 'Lietotājs', phone: '' }
-      const rpcSeller = await supabase.rpc('get_listing_seller', { target_listing_id: data.id })
-      const sellerRow = Array.isArray(rpcSeller.data) ? rpcSeller.data[0] : rpcSeller.data
-      if (!rpcSeller.error && sellerRow) {
-        listing = {
-          ...listing,
-          seller: sellerRow.display_name || 'Lietotājs',
-          phone: sellerRow.phone || '',
-        }
-      } else {
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('display_name, phone')
-          .eq('id', data.user_id)
-          .maybeSingle()
-        if (profile) {
-          listing = {
-            ...listing,
-            seller: profile.display_name || 'Lietotājs',
-            phone: profile.phone || '',
-          }
+      if (data.user_id) {
+        const { data: pubProfiles } = await supabase.rpc('get_public_profiles', { user_ids: [data.user_id] })
+        const pubRow = Array.isArray(pubProfiles) ? pubProfiles[0] : null
+        if (pubRow?.display_name) {
+          listing = { ...listing, seller: pubRow.display_name }
         }
       }
     }
@@ -457,13 +443,44 @@ export async function loadListingDetail(id, openAuthModal) {
     sellerHeading.textContent = sellerDisplayName
   }
   const phone = document.querySelector('#detail-phone')
-  const telHref = formatTelHref(listing.phone)
-  if (telHref) {
-    phone.hidden = false
-    phone.textContent = `${listing.phone.trim()} ↗`
-    phone.href = telHref
-  } else {
-    phone.hidden = true
+  const revealBtn = document.querySelector('#detail-phone-reveal')
+  if (phone) phone.hidden = true
+  if (revealBtn) {
+    revealBtn.hidden = !listing.id
+    revealBtn.disabled = false
+    revealBtn.textContent = 'RĀDĪT TĀLRUNI ↗'
+    revealBtn.onclick = async () => {
+      if (!supabase || revealBtn.disabled) return
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) {
+        showToast('Ielogojies, lai redzētu pārdevēja tālruni.', { isWarning: true })
+        openAuthModal?.()
+        return
+      }
+      revealBtn.disabled = true
+      revealBtn.textContent = 'Ielādē...'
+      if (isTranslated()) translatePage()
+      try {
+        const rpcSeller = await supabase.rpc('get_listing_seller', { target_listing_id: listing.id })
+        const sellerRow = Array.isArray(rpcSeller.data) ? rpcSeller.data[0] : rpcSeller.data
+        const rawPhone = !rpcSeller.error && sellerRow ? String(sellerRow.phone || '') : ''
+        const telHref = formatTelHref(rawPhone)
+        if (telHref && phone) {
+          phone.hidden = false
+          phone.textContent = `${rawPhone.trim()} ↗`
+          phone.href = telHref
+          revealBtn.hidden = true
+        } else {
+          revealBtn.textContent = 'Tālrunis nav norādīts'
+          if (isTranslated()) translatePage()
+        }
+      } catch {
+        revealBtn.disabled = false
+        revealBtn.textContent = 'RĀDĪT TĀLRUNI ↗'
+        if (isTranslated()) translatePage()
+        showToast('Neizdevās ielādēt tālruni.', { isWarning: true })
+      }
+    }
   }
   await bindFavoriteToggle(listing, openAuthModal)
   bindReportListing(listing, openAuthModal)
